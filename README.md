@@ -46,11 +46,41 @@ argument becomes the referenced row's result when that row is exact. Everything 
 **Needs**: dune 2.7 or later in the project (`instrumentation`); the libraries of the project only (an executable-only project has nothing
 to instrument); bisect_ppx, ppxlib and the project's own dependencies in the environment.
 
+## The C ABI side (`--llvm`)
+
+```
+dune exec -- manuscript --llvm <record.jsonl> [--work DIR]
+```
+
+For C, nothing is run again. Xipe Totec's C adapter builds the project into one shared library with LLVM's source coverage
+(`-fprofile-instr-generate -fcoverage-mapping`), and its seam (embody's `embody.c.fsx`) loads the library afresh for each row and writes
+that row's counters to `rows/<call id>.profraw` while the row is evaluated. ecdysis, evaluating the rows a crash left, starts the REPL from
+the same directory, so its rows are written there too. An evaluation run with `xipe eval --record` keeps the directory and its record names
+it (the `pass` line's `kept`): that record is the input. For each row the record planned, `llvm-profdata merge` and `llvm-cov export` over
+the library give its code regions in the project's files (embody's hooks and headers outside the project are left out):
+
+```json
+{"call":"01M9AB25Z4…","outcome":"recorded","coverage":[{"source":"src/calc.c","regions":[{"function":"add","start":[7,35],"end":[7,60],"offset":136,"end_offset":161,"count":1},…]}]}
+```
+
+| `outcome` | Meaning |
+|---|---|
+| `recorded` | the row's counters, written when its call finished (a row whose UBSan report made it an error included) |
+| `no_coverage` | no counters (`detail` says why): the call did not finish — it ended the REPL (a segfault, ASan) and ecdysis did not finish it either, or it was never run |
+
+A region is LLVM's code region: `start` and `end` are line and column (from 1, the end exclusive), `offset` and `end_offset` the same in
+bytes from the file's start. `function` is the function the region belongs to (a `static` one without LLVM's `<file>:` prefix); a region
+inside a macro is where the macro is written, so it may lie outside its function's text. The value is not checked here: the row's value is
+the one Xipe Totec (or ecdysis) recorded from the same run.
+
+**Needs**: `llvm-profdata` and `llvm-cov` of the LLVM that built the library (the flake's, the same pin as Xipe Totec's), and the record's
+kept directory (not yet taken away with `record/discard`).
+
 ## Tests
 
 ```
 dune test
 ```
 
-They cover the dune files' editing, the coverage files' reading and which rows run. Running a real project is checked with Chicomecoatl's
+They cover the dune files' editing, the coverage files' reading, which rows run, and reading LLVM's export. Running a real project is checked with Chicomecoatl's
 sample (`sample/make_manuscript.sh` there).

@@ -77,6 +77,24 @@ let () =
        ])
     (String.concat "\n" (List.map show (plan table)))
 
+(* LLVM's export: code regions of the project's files only, by position; a static function's name plain *)
+let () =
+  let export =
+    Yojson.Safe.from_string
+      {|{"data":[{"functions":[
+          {"name":"calc.c:helper","filenames":["/p/src/calc.c"],"regions":[[5,34,5,50,2,0,0,0]]},
+          {"name":"pick","filenames":["/p/src/calc.c","/usr/include/x.h"],
+           "regions":[[9,20,12,2,3,0,0,0],[10,7,10,12,3,0,0,4],[10,14,11,3,1,0,0,0],[2,1,2,9,3,1,0,0],[8,1,8,5,0,0,0,2]]},
+          {"name":"xt_profile_reset","filenames":["/embody/embody.c.hooks.c"],"regions":[[60,1,62,2,1,0,0,0]]}]}]}|}
+  in
+  let show (f : Llvm.file) =
+    f.source ^ ": "
+    ^ String.concat " " (List.map (fun (r : Llvm.region) -> Printf.sprintf "%s@%d:%d-%d:%d=%d" r.func r.line_start r.col_start r.line_end r.col_end r.count) f.regions)
+  in
+  check "llvm regions" "src/calc.c: helper@5:34-5:50=2 pick@9:20-12:2=3 pick@10:14-11:3=1"
+    (String.concat " | " (List.map show (Llvm.regions ~root:"/p" export)));
+  check "offset" "3 6 8" (String.concat " " (List.map string_of_int [ Llvm.offset "ab\ncd\nef" 2 1; Llvm.offset "ab\ncd\nef" 3 1; Llvm.offset "ab\ncd\nef" 9 1 ]))
+
 let () =
   if !failures > 0 then exit 1;
   print_endline "manuscript: all checks passed"

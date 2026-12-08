@@ -9,6 +9,7 @@
 
 module Sexp = Sexp
 module Coverage = Coverage
+module Llvm = Llvm
 
 (* ---------------------------------------------------------------- rows *)
 
