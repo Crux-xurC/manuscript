@@ -28,6 +28,12 @@ let plain_name name = match String.rindex_opt name ':' with Some i -> String.sub
 (* The code regions (kind 0) of `export` (llvm-cov export's JSON) in files under `root`, by file. Regions of
    other files -- embody's hooks, system headers -- are left out; a region in a macro is kept where the macro
    is written. *)
+(* llvm-cov writes a count it computes from other counters as an unsigned 64-bit sum: on code split by
+   LLVM's code extractor it breaks into values past OCaml's int (INT64_MAX and the like), which Yojson gives
+   as `Intlit`. Such a count is given as max_int (4611686018427387903): a reader takes it as broken
+   (Chicomecoatl's record R38). *)
+let int_or_max = function `Intlit _ -> max_int | j -> Yojson.Safe.Util.to_int j
+
 let regions ~root (export : Yojson.Safe.t) : file list =
   let open Yojson.Safe.Util in
   let prefix = if String.ends_with ~suffix:"/" root then root else root ^ "/" in
@@ -39,7 +45,7 @@ let regions ~root (export : Yojson.Safe.t) : file list =
         let files = f |> member "filenames" |> to_list |> List.map to_string |> Array.of_list in
         f |> member "regions" |> to_list
         |> List.filter_map (fun r ->
-               match List.map to_int (to_list r) with
+               match List.map int_or_max (to_list r) with
                | ls :: cs :: le :: ce :: count :: file_id :: _expanded :: 0 :: _
                  when file_id < Array.length files && String.starts_with ~prefix files.(file_id) ->
                    let source = String.sub files.(file_id) (String.length prefix) (String.length files.(file_id) - String.length prefix) in
@@ -109,7 +115,7 @@ let capture argv =
   let out = In_channel.input_all ic in
   match Unix.close_process_in ic with Unix.WEXITED 0 -> Ok out | _ -> Error (String.concat " " (Array.to_list argv) ^ " failed")
 
-let row_coverage ~work ~(record : record) call : (file list, string) result =
+let row_coverage ~work ~root ~(record : record) call : (file list, string) result =
   let profraw = Filename.concat (Filename.concat record.dir "rows") (call ^ ".profraw") in
   let profdata = Filename.concat work (call ^ ".profdata") in
   match capture [| "llvm-profdata"; "merge"; "-sparse"; "-o"; profdata; profraw |] with
@@ -117,21 +123,24 @@ let row_coverage ~work ~(record : record) call : (file list, string) result =
   | Ok _ -> (
       match capture [| "llvm-cov"; "export"; "-instr-profile"; profdata; Filename.concat record.dir "lib.so" |] with
       | Error e -> Error e
-      | Ok out -> Ok (regions ~root:record.project (Yojson.Safe.from_string out)))
+      | Ok out -> Ok (regions ~root (Yojson.Safe.from_string out)))
 
 (* One JSON object per row the record planned: "recorded" with its regions, or "no_coverage" with why (the row
-   did not finish a call: it ended the REPL, or was not run). *)
-let run ~record ~work : (Yojson.Safe.t list, string) result =
+   did not finish a call: it ended the REPL, or was not run). The regions are those of the files under
+   `source_root` (default: the record's project); a project of lowered functions (derivative's) names the
+   original project's files, so it is read with the original project as its source root. *)
+let run ?source_root ~record ~work () : (Yojson.Safe.t list, string) result =
   match read_record record with
   | Error e -> Error e
   | Ok r ->
+      let root = Option.value ~default:r.project source_root in
       Ok
         (List.map
            (fun (call, ended) ->
              let base = [ ("call", `String call) ] in
              if Sys.file_exists (Filename.concat (Filename.concat r.dir "rows") (call ^ ".profraw")) then
-               match row_coverage ~work ~record:r call with
-               | Ok files -> `Assoc (base @ [ ("outcome", `String "recorded"); ("coverage", json_of_files ~root:r.project files) ])
+               match row_coverage ~work ~root ~record:r call with
+               | Ok files -> `Assoc (base @ [ ("outcome", `String "recorded"); ("coverage", json_of_files ~root files) ])
                | Error e -> `Assoc (base @ [ ("outcome", `String "no_coverage"); ("detail", `String e) ])
              else
                `Assoc (base @ [ ("outcome", `String "no_coverage"); ("detail", `String ("no profile written: the call did not finish (Xipe Totec's pass: " ^ ended ^ ")")) ]))

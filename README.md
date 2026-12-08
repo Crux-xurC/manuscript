@@ -49,7 +49,7 @@ to instrument); bisect_ppx, ppxlib and the project's own dependencies in the env
 ## The C ABI side (`--llvm`)
 
 ```
-dune exec -- manuscript --llvm <record.jsonl> [--work DIR]
+dune exec -- manuscript --llvm <record.jsonl> [--source-root DIR] [--work DIR]
 ```
 
 For C, nothing is run again. Xipe Totec's C adapter builds the project into one shared library with LLVM's source coverage
@@ -72,6 +72,12 @@ A region is LLVM's code region: `start` and `end` are line and column (from 1, t
 bytes from the file's start. `function` is the function the region belongs to (a `static` one without LLVM's `<file>:` prefix); a region
 inside a macro is where the macro is written, so it may lie outside its function's text. The value is not checked here: the row's value is
 the one Xipe Totec (or ecdysis) recorded from the same run.
+
+A count too large for OCaml's int (llvm-cov's counts computed from other counters break on code LLVM's code extractor split, to INT64_MAX
+and the like) is written as `4611686018427387903` (OCaml's `max_int`): take it as broken.
+
+`--source-root DIR` reads the regions of the files under `DIR` instead of the record's project: a project of functions derivative lowered
+names the original project's files (its IR was compiled from them), so it is read with the original project as its source root.
 
 **Needs**: `llvm-profdata` and `llvm-cov` of the LLVM that built the library (the flake's, the same pin as Xipe Totec's), and the record's
 kept directory (not yet taken away with `record/discard`).
