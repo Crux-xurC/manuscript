@@ -1,0 +1,3 @@
+(library
+ (name manuscript)
+ (libraries unix yojson))
